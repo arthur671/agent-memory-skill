@@ -1,15 +1,43 @@
 ---
 name: memory
-description: File-based agent memory (a LESSONS.md plus a tasks/ folder with one log per task). Two modes. REMEMBER mode - use whenever the user explicitly asks to memorize or keep something ("remember", "memorize", "don't forget", "keep in mind", "note this down", "save this for later", "from now on ...", "merk dir", "merke dir", "vergiss nicht") or asks to forget it or to recall what was saved; it writes that item into the memory files. INSTALL mode - use when the user asks to set up, add, install, upgrade or repair the memory system, LESSONS.md, task logs or "agent-memory" for an AI tool (pi, Claude Code, Codex, Gemini CLI, Aider, Cursor, Cline, Windsurf, Copilot, ...); it writes the operating rules into that tool's instruction file and replaces the old setup-memory skill.
+description: On-demand file-based agent memory (a LESSONS.md plus a tasks/ folder with one log per task). Three modes. TRACK mode - use ONLY when issues arise or tasks grow complex (an approach fails twice, debugging loops/thrashing, long multi-phase work risking compaction, or resuming an existing task log); DO NOT invoke for short, clear tasks. REMEMBER mode - use whenever the user explicitly asks to memorize or keep something ("remember", "memorize", "don't forget", "keep in mind", "note this down", "save this for later", "from now on ...", "merk dir", "merke dir", "vergiss nicht") or asks to forget it or to recall what was saved. INSTALL mode - use when the user asks to set up, add, install, upgrade or repair the memory system, LESSONS.md, task logs or "agent-memory" for an AI tool (pi, Claude Code, Codex, Gemini CLI, Aider, Cursor, Cline, Windsurf, Copilot, ...); it writes the operating rules into that tool's instruction file.
 ---
 
 # Memory
 
-Persistent, file-based memory for an AI agent: a shared `LESSONS.md` for general lessons and one log per task under `tasks/`. The instruction file of each tool carries the operating rules (`rules-template.md` next to this file); this skill adds explicit remembering on request and installs the setup.
+Persistent, file-based memory for an AI agent: a shared `LESSONS.md` for general lessons and one log per task under `tasks/`. The instruction file of each tool carries lightweight always-on rules (`rules-template.md` next to this file); this skill provides on-demand task logging (`TRACK`), explicit remembering (`REMEMBER`), and setup (`INSTALL`).
 
 Several tools can share one memory folder. Never overwrite what is already there.
 
 Find the **memory folder** in the instruction file's rules block (`## Memory files (folder: ...)`). Without that block, the setup is missing: do INSTALL first, then continue.
+
+---
+
+## TRACK mode (on-demand task logging)
+
+**Do NOT use this mode for short, clear, single-turn tasks.** Activate it only when one of these triggers fires:
+1. **Repeated failure / thrashing:** an approach fails **twice** with the same or similar error, before attempting a 3rd fix.
+2. **Long / compaction-risk work:** multi-phase work, long background jobs, or enough steps that context compaction is likely (or immediately after compaction).
+3. **Resuming prior work:** the user references an ongoing task, status file, or asks to continue earlier work.
+
+### Steps when triggered
+1. Read `LESSONS.md` (if relevant to the domain/error) and `CURRENT.md`.
+2. If `CURRENT.md` is missing or does not match the current request, list `tasks/`, pick the matching log or create `tasks/<short-slug>.md` from the template below, and update `CURRENT.md`.
+3. If resuming: read the task log and continue from `Next`. Do not redo anything under `Tried` or `Facts` unless the environment changed or a recorded fact is contradicted/stale. If `Status` is `DONE` and more work is requested on the same task, append a new dated section and set `Status` back to `in progress`.
+4. Before any new experiment, check `Tried`. After each experiment (success or failure), add one line to `Tried` and update `Status` and `Next`. Also update the log before long-running steps, on significant discoveries, and when blocked.
+5. Keep logs under ~100 lines (condense finished sections instead of truncating).
+6. **Finishing a tracked task:** verify against `Goal`, set `Status` to `DONE` with a one-line result. Only add an entry to `LESSONS.md` (max 1-2 lines, keeping it under 60 lines) if debugging uncovered a genuine, non-obvious, cross-task pitfall or working command — never as routine filler.
+
+### Log template
+```
+# <task>
+Goal: <one or two lines, what "done" looks like, including how to verify it>
+Status: <one line: in progress / BLOCKED: <reason> / DONE>
+Facts (verified, with how): - ...
+Tried (one line each: what -> result, and why it failed or was abandoned; includes failures): - ...
+Stuck: <current blocker + the 3 different things you will try, in order>
+Next: <the single next action>
+```
 
 ---
 

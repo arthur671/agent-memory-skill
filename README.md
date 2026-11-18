@@ -63,7 +63,12 @@ The agent reads `SKILL.md`, identifies its environment, creates the memory store
 
 ## Runtime Usage
 
-Once installed, the operating rules run autonomously in every session. You can also explicitly trigger memory operations:
+Once installed, short and clear tasks run without any memory-file overhead. Task logging (**TRACK mode**) activates automatically on demand when:
+- An approach fails **twice** with the same or similar error
+- A task is long/multi-phase or risks context compaction
+- Resuming an existing task log
+
+You can also explicitly trigger memory operations (**REMEMBER mode**):
 
 - **Remember**: *"Remember that on this system ffmpeg needs -c:a copy for mp4 remuxing"*
 - **Recall**: *"What did I ask you to remember?"* or *"What do you know about our database setup?"*
