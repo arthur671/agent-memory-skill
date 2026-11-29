@@ -76,6 +76,16 @@ You can also explicitly trigger memory operations (**REMEMBER mode**):
 
 ---
 
+## Add-ons
+
+Optional extras that build on the memory folder:
+
+| Add-on | For | What it does |
+|---|---|---|
+| [pi compaction-optimizer](addons/pi-compaction-optimizer/) | **pi** | Uses finished task logs as compaction checkpoints, keeps compaction summaries from snowballing, and stops runaway loops of identical tool calls. |
+
+---
+
 ## Support
 
 If this tool saved you some time, you can [buy me a coffee on Ko-fi](https://ko-fi.com/arthur9366) ☕
