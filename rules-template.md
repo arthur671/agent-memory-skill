@@ -14,10 +14,11 @@ Instead: finish all preparatory work, write the pending decision and exact comma
 
 ## Memory files
 - **Task log:** `.agent-memory/<short-slug>.txt` in the folder you were started in (not in a subfolder you work in). One file per task, so several agents can work in the same folder. Edit only your own log.
-- **Standing notes (folder: {{MEMORY_DIR}}):** `LESSONS.md` holds only what the user explicitly asked to remember. Never add to it on your own; what you learn while working goes under "Lessons" in the task log.
+- **Standing notes:** `LESSONS.md` in the folder you were started in (create it if missing when the user asks you to remember something). It holds only what the user explicitly asked to remember. Never add to it on your own; what you learn while working goes under "Lessons" in the task log.
 - There is no history: finished logs are removed when a log for a new task is created. In pi an extension does this, so never delete logs yourself there.
 
 ## When to use the memory skill (on-demand)
+- Skills belong to the folder you were started in. If the `memory` skill is not available there, keep the log by hand with these rules: goal, status, the user's request word for word, facts, lessons, tried, next.
 - Do NOT open a task log for short, clear tasks.
 - Load and follow the `memory` skill (**TRACK mode**) when:
   1. An approach fails **twice** with the same/similar error (before making a 3rd attempt).

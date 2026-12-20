@@ -26,9 +26,9 @@ It is deliberately **not an archive**. Starting a different task removes the fin
 | What | Where | Lifetime |
 |---|---|---|
 | Task log (`Goal`, `Status`, `Request`, `Facts`, `Lessons`, `Tried`, `Stuck`, `Next`) | `.agent-memory/<slug>.txt` in the start folder | Until a log for a different task is created |
-| `LESSONS.md`: only what you explicitly ask the agent to remember | `~/agent-memory/` or `%USERPROFILE%\agent-memory\` | Until you say "forget" |
+| `LESSONS.md`: only what you explicitly ask the agent to remember | `LESSONS.md` in the start folder | Until you say "forget" |
 
-- **The start folder is the environment.** Each folder has its own task memory.
+- **The start folder is the environment.** Each folder has its own task memory and its own notes. Nothing is stored centrally.
 - **Parallel agents** can share a folder: one file per task and no shared pointer file.
 - **Lessons belong to the task** and disappear with it.
 
@@ -68,20 +68,19 @@ Copy this skill directory into your agent's skills directory (e.g. `~/.pi/agent/
 
 > *"Install the memory skill for yourself."*
 
-The agent reads `SKILL.md`, identifies its environment, creates `LESSONS.md` if it is missing, renders `rules-template.md` with the resolved path, and puts the rules into its instruction file without duplicate entries. For pi it also installs the extension.
+The agent reads `SKILL.md`, identifies its environment and puts the rules from `rules-template.md` into its instruction file without duplicate entries. For pi it also installs the extension.
 
 ### Manual Setup
-1. Create the notes folder:
-   ```bash
-   mkdir -p ~/agent-memory
-   [ -e ~/agent-memory/LESSONS.md ] || printf '# Lessons\n\n## Preferences\n\n## General\n' > ~/agent-memory/LESSONS.md
-   ```
-2. Render `rules-template.md`: replace `{{MEMORY_DIR}}` with the absolute path to that folder (e.g. `/home/user/agent-memory/` or `C:\Users\username\agent-memory\`).
-3. Paste the rendered block into your agent's instructions file (e.g., `AGENTS.md`, `CLAUDE.md`, or `GEMINI.md`).
-4. pi only: copy `pi-extension/agent-memory.js` to `~/.pi/agent/extensions/` and run `/reload`.
+1. Paste the block from `rules-template.md` into your agent's instructions file (e.g., `AGENTS.md`, `CLAUDE.md`, or `GEMINI.md`).
+2. pi only: copy `pi-extension/agent-memory.js` to `~/.pi/agent/extensions/` and run `/reload`.
+
+`LESSONS.md` is created in the start folder the first time you ask the agent to remember something. Unlike `.agent-memory/`, it is not kept out of git automatically; add it to `.gitignore` if your notes are private.
+
+### Only for one folder (pi)
+To have the skill in one folder only, put it in `<folder>/.pi/skills/memory/` instead of `~/.pi/agent/skills/memory/`. pi asks you to trust the folder and loads the skill only when started in exactly that folder. The rules and the extension stay in `~/.pi/agent/`; in folders without the skill, the rules tell the agent to keep the log by hand.
 
 ### Upgrading from the old layout
-Earlier versions kept `CURRENT.md` and `tasks/` in `~/agent-memory/`. They are no longer used. Reinstall the skill, then delete them yourself when you no longer need them.
+Earlier versions kept `LESSONS.md`, `CURRENT.md` and `tasks/` in `~/agent-memory/`. That folder is no longer used. Reinstall the skill, move `LESSONS.md` to the folder you start the agent in, and delete the rest yourself when you no longer need it.
 
 ---
 

@@ -1,6 +1,6 @@
 ---
 name: memory
-description: Task memory in the current working folder (.agent-memory/<slug>.txt, one log per task, no history) plus a small LESSONS.md for things the user explicitly asked to remember. Three modes. TRACK mode - use ONLY when issues arise or tasks grow complex (an approach fails twice, debugging loops/thrashing, long multi-phase work risking compaction, jobs with many files, or continuing an existing task log); DO NOT invoke for short, clear tasks. REMEMBER mode - use whenever the user explicitly asks to memorize or keep something ("remember", "memorize", "don't forget", "keep in mind", "note this down", "save this for later", "from now on ...", "merk dir", "merke dir", "vergiss nicht") or asks to forget it or to recall what was saved. INSTALL mode - use when the user asks to set up, add, install, upgrade or repair the memory system for an AI tool (pi, Claude Code, Codex, Gemini CLI, Aider, Cursor, Cline, Windsurf, Copilot, ...); it writes the operating rules into that tool's instruction file.
+description: Task memory in the current working folder (.agent-memory/<slug>.txt, one log per task, no history) plus a small LESSONS.md in the same folder for things the user explicitly asked to remember. Three modes. TRACK mode - use ONLY when issues arise or tasks grow complex (an approach fails twice, debugging loops/thrashing, long multi-phase work risking compaction, jobs with many files, or continuing an existing task log); DO NOT invoke for short, clear tasks. REMEMBER mode - use whenever the user explicitly asks to memorize or keep something ("remember", "memorize", "don't forget", "keep in mind", "note this down", "save this for later", "from now on ...", "merk dir", "merke dir", "vergiss nicht") or asks to forget it or to recall what was saved. INSTALL mode - use when the user asks to set up, add, install, upgrade or repair the memory system for an AI tool (pi, Claude Code, Codex, Gemini CLI, Aider, Cursor, Cline, Windsurf, Copilot, ...); it writes the operating rules into that tool's instruction file.
 ---
 
 # Memory
@@ -10,10 +10,10 @@ Working memory for the current task, not an archive. Intended for agents running
 | What | Where | Lifetime |
 |---|---|---|
 | Task log | `.agent-memory/<short-slug>.txt` in the folder the agent was started in | Until a log for a different task is created |
-| Standing notes | `LESSONS.md` in the notes folder named in the instruction file | Until the user says forget it |
+| Standing notes | `LESSONS.md` in the folder the agent was started in | Until the user says forget it |
 
 Principles:
-- **The start folder is the environment.** Always use its `.agent-memory/`, even when the work happens in a subfolder.
+- **The start folder is the environment.** Always use its `.agent-memory/` and `LESSONS.md`, even when the work happens in a subfolder.
 - **One file per task, no shared pointer file.** Agents can work in parallel in one folder. Never edit a log that another agent is using.
 - **Lessons belong to the task.** They stop you from hitting the same problem twice in this job and disappear with it.
 
@@ -87,15 +87,14 @@ For "what did I ask you to remember" or "what do you know about X": read `LESSON
 
 ### Inputs (find out, do not ask unless truly unknown)
 1. **Target tool**: the AI to set up. Default: the tool you are running in. If the user names another, set up that one.
-2. **Notes folder** (for `LESSONS.md` only; task logs always go to `.agent-memory/` in the working folder): default `%USERPROFILE%\agent-memory\` (native Windows) or `~/agent-memory/` elsewhere. These are home-folder placeholders, never a hard-coded user name. Resolve the placeholder on the machine you run on (`$HOME` / `$env:USERPROFILE`) and render the resulting absolute path into the rules, because file tools do not reliably expand `~` or `%USERPROFILE%`. Never copy a resolved path from another machine or another user's rules file. Reuse it if it exists; use another path only if the user names one. The path must be valid on the machine the tool actually runs on: a `C:\...` path is only valid on native Windows, never under Linux or WSL (there, use the WSL home or `/mnt/c/...`), and a `/home/...` path is never valid on native Windows. Check the parent folder exists (`test -d` / `Test-Path`). If a path you were given (by the user, a rules file, or an old instruction file) does not exist on this machine, treat it as wrong: do not install it, use the default and say so in the report.
-   All tools on one machine share one folder. If another tool's instruction file already has a rules block, read its `folder:` line and reuse that path.
+2. **Folders**: nothing to choose. `LESSONS.md` and `.agent-memory/` both live in the folder the agent is started in. Never write a fixed or home-folder path into the rules.
 3. **Autonomy**: the template makes the agent work without asking questions, except for the "Hard stop" section (irreversible or external actions are never done unattended; they are written to "Next" as `BLOCKED: needs approval`). If the user wants an interactive agent, delete the line starting "Work autonomously" and the "Do not ask the user" phrases in the copy you install; keep the Hard stop section.
 
 ### Steps
-1. **Notes folder.** Create it if missing. Create `LESSONS.md` only if missing, containing `# Lessons`, `## Preferences` and `## General`. Never truncate or rewrite an existing one. Older versions of this skill kept `CURRENT.md` and a `tasks/` folder there: they are no longer used, leave them alone and mention them in the report.
+1. **Notes file.** Do not create it in advance; it is created in the start folder the first time the user asks to remember something, with `# Lessons`, `## Preferences` and `## General`. Never truncate or rewrite an existing one. If an older version left a central `agent-memory` folder in the home folder, leave it alone and mention it in the report.
 2. **Find the target's instruction file** (see table). If the tool's location is not in the table or you are unsure, check its docs or ask the user for the path. Prefer the user-level (global) file over a project file unless the user asks for project scope.
-3. **Render the rules.** Read `rules-template.md`. Replace `{{MEMORY_DIR}}` with the absolute notes folder path. Always render from `rules-template.md`, never from another copy of the rules.
-   **External rules file** (the user points at a file with memory rules, e.g. on a Desktop or share): never install it verbatim. Its paths belong to the machine it was written on, and its wording may be older or newer than the template. Compare it with `rules-template.md`, merge any real improvements into `rules-template.md` itself (keeping `{{MEMORY_DIR}}` as a placeholder and the BEGIN/END markers and the `# Operating rules (apply to every task)` heading), list the differences you took or left, then render and install from the template. Copy the merged template into every tool's `memory/` skill folder so they stay identical.
+3. **Render the rules.** Read `rules-template.md`. It has no placeholders; install it as it is. Always render from `rules-template.md`, never from another copy of the rules.
+   **External rules file** (the user points at a file with memory rules, e.g. on a Desktop or share): never install it verbatim. Its paths belong to the machine it was written on, and its wording may be older or newer than the template. Compare it with `rules-template.md`, merge any real improvements into `rules-template.md` itself (without fixed paths, keeping the BEGIN/END markers and the `# Operating rules (apply to every task)` heading), list the differences you took or left, then render and install from the template. Copy the merged template into every tool's `memory/` skill folder so they stay identical.
 4. **Install without ever duplicating.** The template is wrapped in `<!-- BEGIN agent-memory rules ... -->` and `<!-- END agent-memory rules -->` markers. Read the whole instruction file and look for an existing copy, in this order:
    - **Marked block(s):** count the BEGIN markers. One: replace it (BEGIN to END inclusive) with the new block. More than one: keep a single block in the place of the first, delete the others, and say so.
    - **Unmarked copy:** no markers, but the file already contains this setup, recognizable by the heading `# Operating rules (apply to every task)` or by `LESSONS.md` together with task logs and a "Log template" section. Replace that whole section (from its heading to the end of the "Finishing" part, or to the next unrelated top-level heading) with the new marked block. Do not append a second copy. Keep every line outside that section.
@@ -108,11 +107,10 @@ For "what did I ask you to remember" or "what do you know about X": read `LESSON
 6. **Verify (mechanically, do not just eyeball).** Read the instruction file back and check all of these; fix any failure before reporting:
    - Exactly one BEGIN marker, exactly one END marker, exactly one `# Operating rules (apply to every task)` heading, exactly one `## Hard stop: irreversible or external actions` heading, no unreplaced `{{...}}`.
    - The text from BEGIN to END inclusive is identical to the rendered template (render it again and compare, e.g. with `diff`). Any difference means the block was edited or came from another source: reinstall it from the template.
-   - The path in the `Standing notes (folder: ...)` line exists as a directory on this machine (`test -d` / `Test-Path`), contains `LESSONS.md`, and uses this OS's style (no `C:\` under Linux/WSL).
+   - The block contains no absolute or home-folder path for `LESSONS.md` or the task logs.
    - pi only: `~/.pi/agent/extensions/agent-memory.js` exists and is identical to the copy in this skill (automatic cleanup, log list, log after compaction). Without it, follow the "Other tools" line under TRACK mode, Cleanup.
-   - If other tools on this machine already have the block, their `folder:` line is the same path.
    - `memory/` exists in the tool's skills folder and is identical to this skill (`diff -r`), and `setup-memory/` does not exist. If the tool can be run non-interactively, ask it where its memory files live and to name its skills; say so if it cannot be run.
-7. **Report** in a few lines: notes folder, instruction file written, whether `LESSONS.md` was new or existing, whether the old skill was removed, and any conflict you left alone.
+7. **Report** in a few lines: instruction file written, whether the old skill was removed, and any conflict you left alone.
 
 ### Where each tool reads instructions
 
@@ -131,7 +129,7 @@ For "what did I ask you to remember" or "what do you know about X": read `LESSON
 These locations are from memory and tools change them. If a path does not exist or the tool has a different convention, check its documentation instead of guessing.
 
 ### Notes
-- Task logs live in the working folder, so a tool sandboxed to it can use them. The notes folder must be reachable too; if it is not, say so and install without it.
+- Task logs live in the working folder, and so does `LESSONS.md`, so a tool sandboxed to it can use them.
 - The block is meant for long, unattended runs. Keep the caps from the rules.
 - A hand-edited block is overwritten on the next install (the verify step requires it to match the template). Put lasting changes into `rules-template.md` and re-run INSTALL for every tool, instead of editing one tool's block.
-- To remove the setup from a tool, delete the text between the markers (inclusive) and the `memory/` skill folder. Leave the notes folder and any `.agent-memory/` folders alone unless the user asks.
+- To remove the setup from a tool, delete the text between the markers (inclusive) and the `memory/` skill folder. Leave `LESSONS.md` files and any `.agent-memory/` folders alone unless the user asks.
