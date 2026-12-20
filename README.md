@@ -1,20 +1,47 @@
 # Agent Memory Skill
 
-Persistent, file-based memory system designed for autonomous AI coding agents (such as **pi**, **Claude Code**, **Gemini CLI / Antigravity**, **Codex**, **Cursor**, **Aider**, etc.).
+**Working memory for coding agents that run on local AI models.** One short log per task, stored in the folder you start the agent in.
 
-It solves two fundamental issues with LLM coding agents:
-1. **Cross-session amnesia**: Agents forget user preferences, host quirks, and project facts when a conversation ends.
-2. **Context compaction loss**: During long sessions, automated context compaction strips out fine-grained negative constraints ("tried approach X with parameter Y, resulted in Z").
+This skill is made for local models (llama.cpp, llama-swap, Ollama, LM Studio, ...) and is meant to alleviate their typical weaknesses:
+
+| Weakness of local models | What the skill does about it |
+|---|---|
+| Small context window (e.g. 64k on a consumer GPU), so long tasks are compacted often | Keeps goal, facts and failed attempts in a file outside the context |
+| Summaries written by a small model lose details | Puts the log back in front of the model after each compaction (pi extension) |
+| Repeating an approach that already failed | `Tried` and `Lessons` in the log, plus a rule to change the method after two failures |
+| Forgetting to use its own memory | Listing, reminding and cleanup are done in code, not by the model (pi extension) |
+
+Large hosted models with long context windows need this much less. The skill also works with other agents (**Claude Code**, **Gemini CLI / Antigravity**, **Codex**, **Cursor**, **Aider**, ...), but local AI is what it is designed for. It reduces these weaknesses; it does not remove them.
+
+It addresses two problems:
+1. **Context compaction loss**: long sessions get summarized, and details such as "tried X with Y, it failed because of Z" disappear. The log keeps them.
+2. **Picking up a task later**: the log stays after the task is finished, so a new session can continue it.
+
+It is deliberately **not an archive**. Starting a different task removes the finished logs.
 
 ---
 
 ## Architecture
 
-The system uses plain Markdown files in a shared or local directory (default: `~/agent-memory/` on Unix or `%USERPROFILE%\agent-memory\` on Windows):
+| What | Where | Lifetime |
+|---|---|---|
+| Task log (`Goal`, `Status`, `Request`, `Facts`, `Lessons`, `Tried`, `Stuck`, `Next`) | `.agent-memory/<slug>.txt` in the start folder | Until a log for a different task is created |
+| `LESSONS.md`: only what you explicitly ask the agent to remember | `~/agent-memory/` or `%USERPROFILE%\agent-memory\` | Until you say "forget" |
 
-- **`LESSONS.md`**: High-value, general lessons and persistent user preferences. Kept concise (capped at ~60 lines) so it can be loaded directly into context.
-- **`tasks/<slug>.md`**: Dedicated task logs following a strict format (`Goal`, `Status`, `Facts`, `Tried`, `Stuck`, `Next`). Never retry an approach that already failed twice.
-- **`CURRENT.md`**: A single-line pointer tracking the slug of the active task.
+- **The start folder is the environment.** Each folder has its own task memory.
+- **Parallel agents** can share a folder: one file per task and no shared pointer file.
+- **Lessons belong to the task** and disappear with it.
+
+### pi extension
+
+Models often forget to use their memory, so for pi the housekeeping is done in code by [`pi-extension/agent-memory.js`](pi-extension/agent-memory.js):
+- lists the folder's logs at the first prompt, so the model can continue a similar task
+- attaches the session's log after every compaction, or asks for one if there is none
+- removes finished logs when a new one is created, and any log untouched for 14 days; keeps the last removed one as `.agent-memory/.previous.txt`
+- never removes a log that another running pi is using
+- keeps `.agent-memory/` out of git
+
+Without the extension, the rules tell the agent to do the cleanup itself.
 
 ---
 
@@ -41,23 +68,20 @@ Copy this skill directory into your agent's skills directory (e.g. `~/.pi/agent/
 
 > *"Install the memory skill for yourself."*
 
-The agent reads `SKILL.md`, identifies its environment, creates the memory store, renders `rules-template.md` with resolved paths, and mounts the operating rules into its instruction file without duplicate entries.
+The agent reads `SKILL.md`, identifies its environment, creates `LESSONS.md` if it is missing, renders `rules-template.md` with the resolved path, and puts the rules into its instruction file without duplicate entries. For pi it also installs the extension.
 
 ### Manual Setup
-1. Create your memory directory:
+1. Create the notes folder:
    ```bash
-   mkdir -p ~/agent-memory/tasks
-   touch ~/agent-memory/CURRENT.md
-   cat << 'EOF' > ~/agent-memory/LESSONS.md
-   # Lessons
-
-   ## Preferences
-
-   ## General
-   EOF
+   mkdir -p ~/agent-memory
+   [ -e ~/agent-memory/LESSONS.md ] || printf '# Lessons\n\n## Preferences\n\n## General\n' > ~/agent-memory/LESSONS.md
    ```
-2. Render `rules-template.md`: replace `{{MEMORY_DIR}}` with the absolute path to your memory directory (e.g. `/home/user/agent-memory/` or `C:\Users\username\agent-memory\`) and `{{SEP}}` with `/` (Unix) or `\` (Windows).
+2. Render `rules-template.md`: replace `{{MEMORY_DIR}}` with the absolute path to that folder (e.g. `/home/user/agent-memory/` or `C:\Users\username\agent-memory\`).
 3. Paste the rendered block into your agent's instructions file (e.g., `AGENTS.md`, `CLAUDE.md`, or `GEMINI.md`).
+4. pi only: copy `pi-extension/agent-memory.js` to `~/.pi/agent/extensions/` and run `/reload`.
+
+### Upgrading from the old layout
+Earlier versions kept `CURRENT.md` and `tasks/` in `~/agent-memory/`. They are no longer used. Reinstall the skill, then delete them yourself when you no longer need them.
 
 ---
 
@@ -66,7 +90,7 @@ The agent reads `SKILL.md`, identifies its environment, creates the memory store
 Once installed, short and clear tasks run without any memory-file overhead. Task logging (**TRACK mode**) activates automatically on demand when:
 - An approach fails **twice** with the same or similar error
 - A task is long/multi-phase or risks context compaction
-- Resuming an existing task log
+- You continue a task that already has a log
 
 You can also explicitly trigger memory operations (**REMEMBER mode**):
 
