@@ -3,6 +3,7 @@
  *
  *   <cwd>/.agent-memory/<slug>.txt     one log per task (.md is accepted too)
  *   <cwd>/.agent-memory/.previous.txt  the last removed log (one only, overwritten)
+ *   <cwd>/.agent-memory/history-<session>.txt  written by history-index.js, not a log
  *   <cwd>/.agent-memory/.live-<pid>    which log a running pi is using
  *
  * The model writes the logs (see the `memory` skill). This extension does what
@@ -29,7 +30,8 @@ const STALE_DAYS = 14;
 const MAX_LISTED = 8;
 const SNAPSHOT_HEAD = 6000;
 const SNAPSHOT_TAIL = 2500;
-const LOG_NAME = /^[A-Za-z0-9_][\w.-]*\.(?:txt|md)$/;
+const HISTORY_NAME = /^history-[\w-]+\.txt$/;
+const LOG_NAME = /^(?!history-)[A-Za-z0-9_][\w.-]*\.(?:txt|md)$/;
 
 // Only the first Status line counts, so quoted text further down cannot finish a task.
 export const isDone = (text) => /^DONE\b/i.test(/^[ \t*#-]*Status[ \t*]*:[ \t*]*(.*)$/im.exec(text)?.[1] ?? "");
@@ -110,6 +112,13 @@ function prune(dir, keepName) {
             // another agent removed it first
         }
     });
+    for (const name of fs.readdirSync(dir).filter((n) => HISTORY_NAME.test(n))) {
+        try {
+            if (fs.statSync(path.join(dir, name)).mtimeMs < staleBefore) fs.rmSync(path.join(dir, name), { force: true });
+        } catch {
+            // another agent removed it first
+        }
+    }
     return old.map((l) => l.name);
 }
 
@@ -133,6 +142,14 @@ function snapshotText(ctx) {
         );
     }
     if (isDone(log.content)) return `[Task memory] The log ${log.path} is marked DONE. Do not reopen that task unless the user asks.`;
+    // Not touched since the compaction before this one: the summary is newer than the log
+    const previous = ctx.sessionManager.getBranch().filter((e) => e.type === "compaction").at(-2);
+    if (previous && log.mtimeMs < Date.parse(previous.timestamp)) {
+        return (
+            `[Task memory] Your log ${log.path} is OLDER than the summary above. Where they differ, trust the summary. ` +
+            `Bring Status, Facts, Tried and Next in the log up to date now.\n\n${shorten(log.content)}`
+        );
+    }
     return (
         `[Task memory] Your log ${log.path} at the time of this compaction. Where it differs from the summary above, ` +
         `trust the log. Continue from "Next", do not repeat anything under "Tried", and keep the log up to date.\n\n${shorten(log.content)}`

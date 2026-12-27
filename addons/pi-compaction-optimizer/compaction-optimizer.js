@@ -2,12 +2,13 @@
  * Automatic Compaction & Milestone Context Optimizer for Pi
  * Add-on for agent-memory-skill: https://github.com/arthur671/agent-memory-skill
  *
- * Memory folder: `$AGENT_MEMORY_DIR` if set, otherwise `~/agent-memory`
- * (resolved with os.homedir(), so it also works when pi runs under WSL).
+ * Task logs live in `<cwd>/.agent-memory/` and are managed by agent-memory.js
+ * next to this file. Only the log of the current session is used here, so
+ * several agents can work in parallel (20.12.2026; before: ~/agent-memory/tasks).
  *
  * Implements zero-accuracy-degradation optimizations:
  * 1. Milestone Reset (`agent_before_settle`):
- *    When a task log in `<memory folder>/tasks/*.md` is updated to
+ *    When this session's task log is updated to
  *    `Status: DONE` during a run, automatically inserts a lightweight compaction
  *    checkpoint at the end of the run so the next task starts with a small
  *    context window instead of carrying tens of thousands of tokens and stale
@@ -16,14 +17,19 @@
  *    - Strips duplicate `<read-files>` / `<modified-files>` footers from
  *      `preparation.previousSummary` before LLM summarization (`compact()`
  *      re-appends them deterministically from `preparation.fileOps`).
- *    - If `previousSummary` has snowballed (>15k chars) and `agent-memory/tasks/*.md`
- *      has an up-to-date task log on disk, replaces the bloated 30k+ char
- *      historical summary with the verified task log(s) so the summarizer only
+ *    - If `previousSummary` has snowballed (>15k chars) and this session's
+ *      unfinished task log was updated since the last compaction, replaces the bloated 30k+ char
+ *      historical summary with the verified task log so the summarizer only
  *      needs to merge the latest turn history into the clean task checkpoint.
  * 3. Summarization Output Headroom (`before_provider_request`):
  *    Raises `max_tokens` to 16384 only for standalone compaction summarization
  *    calls, so thinking + summary tokens do not hit a lower normal-turn
  *    `max_tokens` cap and fail. Detected by pi's summarization system prompt.
+ * 3b. Summary Length Limit (`before_provider_request`, same detection):
+ *    Appends SUMMARY_LENGTH_LIMIT to the summarization prompt. Without it the
+ *    summary grew to 39k chars, hit the 16384-token cap and every compaction was
+ *    discarded. Replay test 04.12.2026: 3/3 finished, 8.6k-9.8k chars; long file
+ *    lists were NOT always kept, so those belong in a task log.
  * 4. Repeat-Loop Guard (`tool_call` / `tool_result`):
  *    Motivation: a local model re-ran the same bash command 881 times over
  *    ~3.5h through 21 compactions, although each summary said the loop "MUST
@@ -37,20 +43,35 @@
  *    Counters reset on user input / session start, NOT on `agent_start`
  *    (auto-compaction starts new low-level runs and would wipe them).
  */
-import * as fs from "node:fs";
-import * as path from "node:path";
-import * as os from "node:os";
 import { createHash } from "node:crypto";
+import { isDone, ownLog } from "./agent-memory.js";
 
-const AGENT_MEMORY_DIR = process.env.AGENT_MEMORY_DIR || path.join(os.homedir(), "agent-memory");
-const TASKS_DIR = path.join(AGENT_MEMORY_DIR, "tasks");
-const LESSONS_FILE = path.join(AGENT_MEMORY_DIR, "LESSONS.md");
 const BLOATED_SUMMARY_CHARS = 15000;
 const MIN_TOKENS_FOR_MILESTONE_RESET = 20000;
 const SUMMARIZATION_MAX_TOKENS = 16384;
+const SUMMARY_LENGTH_LIMIT = `LENGTH LIMIT (this overrides any instruction to preserve all existing information): the whole summary must be at most 12,000 characters, about 4,000 tokens. Merge and condense. Collapse finished work into short grouped bullets. Drop resolved errors, helper script names and finished details.
+These rules matter more than brevity of the file list:
+1. Copy every path and file name character for character from the input. Never retype from memory, translate, shorten or correct them.
+2. List EVERY file that still needs action (move, delete, decide, identify) by its exact name, one per line, under Critical Context. No "etc.", no ranges, no "and similar". This includes duplicates and archives awaiting a decision.
+3. Always keep: every user request, rules and approvals, and what is still open.
+4. Never make "read a whole large file" a next step. Say which part to read, in small chunks.
+Keep your reasoning brief.
+`;
 const REPEAT_WARN_AT = 2; // identical results before a warning is appended
 const REPEAT_BLOCK_AT = 3; // identical results before further calls are blocked
 const TERMINATE_AFTER_BLOCKS = 5; // blocks since last user input before stopping the run
+
+function appendSummaryLimit(messages) {
+    const user = [...messages].reverse().find((m) => m?.role === "user");
+    if (!user) return;
+    const addition = `\n\nAdditional focus: ${SUMMARY_LENGTH_LIMIT}`;
+    if (typeof user.content === "string") {
+        if (!user.content.includes(SUMMARY_LENGTH_LIMIT)) user.content += addition;
+    } else if (Array.isArray(user.content)) {
+        const last = [...user.content].reverse().find((c) => c?.type === "text");
+        if (last && !last.text.includes(SUMMARY_LENGTH_LIMIT)) last.text += addition;
+    }
+}
 
 function stableStringify(value) {
     if (value === null || typeof value !== "object") return JSON.stringify(value);
@@ -81,41 +102,16 @@ function stripAutoAppendedFileLists(summary) {
         .trimEnd();
 }
 
-function isTaskDone(content) {
-    return /^Status:\s*DONE\b/im.test(content);
-}
-
-function findRecentlyCompletedTasks(sinceMs) {
-    if (!fs.existsSync(TASKS_DIR)) return [];
-    const completed = [];
-    try {
-        for (const entry of fs.readdirSync(TASKS_DIR, { withFileTypes: true })) {
-            if (!entry.isFile() || !entry.name.endsWith(".md")) continue;
-            const fullPath = path.join(TASKS_DIR, entry.name).replace(/\\/g, "/");
-            const stat = fs.statSync(fullPath);
-            if (stat.mtimeMs >= sinceMs - 2000) {
-                const content = fs.readFileSync(fullPath, "utf-8");
-                if (isTaskDone(content)) {
-                    completed.push({ path: fullPath, name: entry.name, mtimeMs: stat.mtimeMs, content: content.trim() });
-                }
-            }
-        }
-    } catch {
-        // Ignore transient filesystem errors
-    }
-    return completed;
-}
-
 function buildTaskCheckpointSummary(taskLogs) {
     const taskBlocks = taskLogs
         .map((t) => `### Task Log (${t.path})\n${t.content}`)
         .join("\n\n");
     return [
         "## Goal",
-        "Continue active task(s) using verified state persisted in `agent-memory`.",
+        "Continue active task(s) using verified state persisted in the task log.",
         "",
         "## Constraints & Preferences",
-        `- Follow operating rules in \`AGENTS.md\` and \`${LESSONS_FILE}\`.`,
+        "- Follow operating rules in `AGENTS.md`.",
         "",
         "## Progress",
         "### Done",
@@ -128,7 +124,7 @@ function buildTaskCheckpointSummary(taskLogs) {
         taskBlocks,
         "",
         "## Next Steps",
-        `1. Read \`${LESSONS_FILE}\` and \`${TASKS_DIR}\` per operating rules and continue from Next.`,
+        "1. If the task log is not DONE, continue from its Next. If it is DONE, wait for the next request.",
     ].join("\n");
 }
 
@@ -144,10 +140,10 @@ export default function compactionOptimizerExtension(pi) {
     pi.on("agent_before_settle", async (event, ctx) => {
         if (ctx.hasPendingMessages()) return undefined;
 
-        const completed = findRecentlyCompletedTasks(runStartTime).filter(
-            (t) => resetTaskMtimes.get(t.path) !== t.mtimeMs
-        );
-        if (completed.length === 0) return undefined;
+        const log = ownLog(ctx);
+        if (!log || !isDone(log.content) || log.mtimeMs < runStartTime - 2000) return undefined;
+        if (resetTaskMtimes.get(log.path) === log.mtimeMs) return undefined;
+        const completed = [log];
 
         const usage = ctx.getContextUsage();
         const branch = ctx.sessionManager.getBranch();
@@ -179,7 +175,8 @@ export default function compactionOptimizerExtension(pi) {
                     summary,
                     firstKeptEntryId,
                     details: {
-                        readFiles: [LESSONS_FILE, ...completed.map((t) => t.path)],
+                        milestone: true, // history-index.js starts a new index here
+                        readFiles: completed.map((t) => t.path),
                         modifiedFiles: completed.map((t) => t.path),
                     },
                 },
@@ -188,31 +185,21 @@ export default function compactionOptimizerExtension(pi) {
     });
 
     // 2. Lossless cleanup of previousSummary before compaction runs
-    pi.on("session_before_compact", async (event) => {
+    pi.on("session_before_compact", async (event, ctx) => {
         const prep = event?.preparation;
         if (!prep || typeof prep.previousSummary !== "string") return undefined;
 
         // Always strip auto-appended <read-files>/<modified-files> tags (re-added by compact())
         prep.previousSummary = stripAutoAppendedFileLists(prep.previousSummary);
 
-        // If previousSummary has snowballed (>15k chars), replace the bloated historical
-        // summary base with the verified agent-memory task log(s) referenced in it so the
-        // LLM merges the new conversation messages into a clean checkpoint instead of
-        // re-copying 30k+ chars of stale history.
-        if (prep.previousSummary.length > BLOATED_SUMMARY_CHARS && fs.existsSync(TASKS_DIR)) {
-            const taskMatches = [
-                ...prep.previousSummary.matchAll(/agent-memory[\\/]+tasks[\\/]+([A-Za-z0-9_.-]+\.md)/g),
-            ];
-            const uniqueTaskNames = [...new Set(taskMatches.map((m) => m[1]))];
-            const taskLogs = [];
-            for (const name of uniqueTaskNames) {
-                const fullPath = path.join(TASKS_DIR, name).replace(/\\/g, "/");
-                if (!fs.existsSync(fullPath)) continue;
-                const content = fs.readFileSync(fullPath, "utf-8");
-                taskLogs.push({ path: fullPath, name, content: content.trim() });
-            }
-            if (taskLogs.length > 0) {
-                prep.previousSummary = buildTaskCheckpointSummary(taskLogs);
+        // If previousSummary has snowballed (>15k chars), use this session's task log as the
+        // base instead, so the LLM does not re-copy 30k+ chars of stale history. Only if the
+        // log is unfinished and newer than the last compaction: otherwise it lacks the state.
+        if (prep.previousSummary.length > BLOATED_SUMMARY_CHARS) {
+            const log = ownLog(ctx);
+            const last = ctx.sessionManager.getBranch().findLast((e) => e.type === "compaction");
+            if (log && !isDone(log.content) && last && log.mtimeMs > Date.parse(last.timestamp)) {
+                prep.previousSummary = buildTaskCheckpointSummary([log]);
             }
         }
         return undefined;
@@ -235,6 +222,7 @@ export default function compactionOptimizerExtension(pi) {
             firstMsg?.role === "system" &&
             sysText.includes("You are a context summarization assistant")
         ) {
+            appendSummaryLimit(payload.messages);
             if (typeof payload.max_tokens === "number" && payload.max_tokens < SUMMARIZATION_MAX_TOKENS) {
                 payload.max_tokens = SUMMARIZATION_MAX_TOKENS;
             }

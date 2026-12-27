@@ -8,9 +8,9 @@ It is optional. The memory skill works without it; this add-on makes long pi ses
 
 | Hook | Effect |
 |------|--------|
-| `agent_before_settle` | **Milestone reset.** When a task log in `<memory folder>/tasks/*.md` is set to `Status: DONE` during a run, inserts a compaction checkpoint built from that log. The next task starts with a small context instead of carrying the finished one. Only fires above 20k tokens of context or when a compaction already exists. |
-| `session_before_compact` | **Summary cleanup.** Strips duplicated `<read-files>` / `<modified-files>` footers from the previous summary (pi re-appends them). If the previous summary has grown past 15k characters, replaces it with the task logs it references, so compaction summaries don't snowball. |
-| `before_provider_request` | **Summarization headroom.** Raises `max_tokens` to 16384 for compaction summarization calls only, so a thinking model has room for reasoning plus the summary. |
+| `agent_before_settle` | **Milestone reset.** When this session's task log in `.agent-memory/` is set to `Status: DONE` during a run, inserts a compaction checkpoint built from that log. The next task starts with a small context instead of carrying the finished one. Only fires above 20k tokens of context or when a compaction already exists. |
+| `session_before_compact` | **Summary cleanup.** Strips duplicated `<read-files>` / `<modified-files>` footers from the previous summary (pi re-appends them). If the previous summary has grown past 15k characters, replaces it with this session's task log, if that log is unfinished and newer than the last compaction. With `history-index.js` installed, this only matters when pi's own compaction runs as a fallback. |
+| `before_provider_request` | **Summary limit and headroom.** Asks for at most 12,000 characters (models do not always comply; `history-index.js` is the reliable fix) and raises `max_tokens` to 16384 for compaction summarization calls only, so a thinking model has room for reasoning plus the summary. |
 | `tool_call` + `tool_result` | **Repeat-loop guard.** Detects the same tool call with the same input returning the same output. The 2nd and 3rd repeats get a `[LOOP GUARD]` warning appended. After that, identical calls are blocked with an explanation, and the 5th block since your last message stops the run and shows a warning. |
 
 ### Why the loop guard
@@ -21,7 +21,7 @@ The guard is output-aware: if the output changes (e.g. re-running tests after an
 
 ## Install
 
-1. Install the memory skill first (see the [main README](../../README.md)), so `~/agent-memory/` exists.
+1. Install the memory skill first (see the [main README](../../README.md)), including `agent-memory.js` in `~/.pi/agent/extensions/`. This add-on imports it and does not load without it.
 2. Copy the extension into pi's global extensions folder:
    ```bash
    mkdir -p ~/.pi/agent/extensions
@@ -29,7 +29,7 @@ The guard is output-aware: if the output changes (e.g. re-running tests after an
    ```
 3. In a running pi session, type `/reload` (or restart pi).
 
-The memory folder is `$AGENT_MEMORY_DIR` if that environment variable is set, otherwise `~/agent-memory`. Paths come from `os.homedir()`, so under WSL the folder is the Linux home (`/home/<user>/agent-memory`), not a `C:\` path.
+Task logs are read from `.agent-memory/` in the folder pi was started in. Earlier versions used `~/agent-memory` and `$AGENT_MEMORY_DIR`; both are no longer used.
 
 ## Configuration
 
@@ -37,7 +37,7 @@ Constants at the top of `compaction-optimizer.js`:
 
 | Constant | Default | Meaning |
 |----------|---------|---------|
-| `BLOATED_SUMMARY_CHARS` | 15000 | Previous-summary size above which it is replaced by task logs |
+| `BLOATED_SUMMARY_CHARS` | 15000 | Previous-summary size above which it is replaced by the task log |
 | `MIN_TOKENS_FOR_MILESTONE_RESET` | 20000 | Minimum context before a milestone reset fires |
 | `SUMMARIZATION_MAX_TOKENS` | 16384 | `max_tokens` for summarization calls |
 | `REPEAT_WARN_AT` | 2 | Identical results before a warning is appended |
@@ -48,7 +48,7 @@ If the loop guard gets in the way of legitimate polling (e.g. waiting for a serv
 
 ## Compatibility
 
-- Written for pi 1.6.x (ES module extension, plain JavaScript, no dependencies).
+- Used with pi 1.12.0 (ES module extension, plain JavaScript, no dependencies).
 - The summarization detection matches pi's built-in system prompt text ("You are a context summarization assistant"). If a pi update changes it, that one hook silently stops applying; the others are unaffected.
 - The loop guard has been verified with a mock `pi` object and by replaying a real 988-call session log (blocked at call 108, stopped at call 142). Feedback from live runs is welcome.
 

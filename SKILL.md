@@ -41,7 +41,10 @@ Look at the logs in `.agent-memory/` (pi lists them at the start of a session un
 - Also update the log before long-running steps, on significant discoveries, and when blocked. After a compaction only what is in the log is certain.
 - Keep it under ~100 lines (file checklists may be longer); condense finished parts instead of truncating.
 
-### 4. Finishing
+### 4. History file (pi)
+In pi, `.agent-memory/history-<session>.txt` holds the details of everything compacted so far. It is written automatically: never edit it and never use it as your task log. Before redoing or re-deciding something from earlier, search it with `grep -n` or read the lines named in the history index. Never read the whole file.
+
+### 5. Finishing
 Verify against `Goal`, set `Status: DONE` with a one-line result, and leave the file there. Do not copy lessons into `LESSONS.md`. If something is worth keeping for good, mention it in the final report and let the user decide.
 
 ### Log template
@@ -103,12 +106,12 @@ For "what did I ask you to remember" or "what do you know about X": read `LESSON
    - **None of the above:** append the block after a blank line and leave all other content untouched.
    A tool that needs a different file format (for example Cursor `.mdc` needs frontmatter) gets the same block wrapped in that format. The same rule applies: replace, never add a second copy.
 5. **Install the skill once, and remove the old one.** In the target tool's skills folder, put this skill at `memory/`, overwriting an existing `memory/` folder (never `memory-2`). Then delete the old `setup-memory/` folder in that same skills folder if it exists, because this skill replaces it. Delete only a folder named exactly `setup-memory` that contains a `SKILL.md` whose frontmatter says `name: setup-memory`; leave anything else alone. Skip this step for tools without a skills folder, since the rules block already carries the remember behavior.
-   **pi only:** copy `pi-extension/agent-memory.js` from this skill to `~/.pi/agent/extensions/agent-memory.js` and tell the user to run `/reload`.
+   **pi only:** copy `agent-memory.js` and `history-index.js` from this skill's `pi-extension/` folder to `~/.pi/agent/extensions/` and tell the user to run `/reload`.
 6. **Verify (mechanically, do not just eyeball).** Read the instruction file back and check all of these; fix any failure before reporting:
    - Exactly one BEGIN marker, exactly one END marker, exactly one `# Operating rules (apply to every task)` heading, exactly one `## Hard stop: irreversible or external actions` heading, no unreplaced `{{...}}`.
    - The text from BEGIN to END inclusive is identical to the rendered template (render it again and compare, e.g. with `diff`). Any difference means the block was edited or came from another source: reinstall it from the template.
    - The block contains no absolute or home-folder path for `LESSONS.md` or the task logs.
-   - pi only: `~/.pi/agent/extensions/agent-memory.js` exists and is identical to the copy in this skill (automatic cleanup, log list, log after compaction). Without it, follow the "Other tools" line under TRACK mode, Cleanup.
+   - pi only: `agent-memory.js` (automatic cleanup, log list, log after compaction) and `history-index.js` (history file and index instead of a growing summary) exist in `~/.pi/agent/extensions/` and are identical to the copies in this skill. Without `agent-memory.js`, follow the "Other tools" line under TRACK mode, Cleanup.
    - `memory/` exists in the tool's skills folder and is identical to this skill (`diff -r`), and `setup-memory/` does not exist. If the tool can be run non-interactively, ask it where its memory files live and to name its skills; say so if it cannot be run.
 7. **Report** in a few lines: instruction file written, whether the old skill was removed, and any conflict you left alone.
 
