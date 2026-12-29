@@ -42,6 +42,15 @@
  *      the run and notifies the user.
  *    Counters reset on user input / session start, NOT on `agent_start`
  *    (auto-compaction starts new low-level runs and would wipe them).
+ * 5. Same-Failure Guard (`tool_result`, added 29.12.2026):
+ *    Motivation: 45 different test commands all died with exit code 137 because
+ *    their own `pgrep -f` cleanup killed them. No two calls were identical, so
+ *    guard 4 never reacted, and the model blamed low memory.
+ *    - Counts equal failures (tool + error text, numbers ignored) within the
+ *      last FAILURE_WINDOW calls, whatever the command was.
+ *    - From the 3rd on, a warning is appended to the result. Nothing is blocked,
+ *      because edit-and-retest loops can fail the same way for good reasons.
+ *    - Silent exit code 1 is ignored (grep/diff without a match).
  */
 import { createHash } from "node:crypto";
 import { isDone, ownLog } from "./agent-memory.js";
@@ -60,6 +69,43 @@ Keep your reasoning brief.
 const REPEAT_WARN_AT = 2; // identical results before a warning is appended
 const REPEAT_BLOCK_AT = 3; // identical results before further calls are blocked
 const TERMINATE_AFTER_BLOCKS = 5; // blocks since last user input before stopping the run
+
+const FAILURE_WARN_AT = 3; // equal failures within the window before a warning
+const FAILURE_WINDOW = 15; // number of most recent tool calls looked at
+
+function failureSignature(toolName, content) {
+    const text = (Array.isArray(content) ? content : [])
+        .map((c) => (c?.type === "text" ? c.text ?? "" : ""))
+        .join("\n")
+        .trim();
+    const code = text.match(/Command exited with code (\d+)\s*$/)?.[1];
+    const output = text.replace(/Command exited with code \d+\s*$/, "").replace("(no output)", "").trim();
+    if (code === "1" && !output) return undefined;
+    // The end of the output holds the error; numbers differ between attempts.
+    const tail = output.slice(-300).replace(/\d+/g, "#").replace(/\s+/g, " ");
+    return { key: `${toolName}|${code ?? "-"}|${tail}`, code };
+}
+
+function sameFailureWarning(count, code, input) {
+    const command = String(input?.command ?? "");
+    let hint = "";
+    if (code === "137" || code === "143") {
+        hint = /\b(pkill|pgrep|killall)\b/.test(command)
+            ? ` Exit code ${code} means the command was killed. This command uses pkill/pgrep/killall: with -f it also ` +
+              "matches your own shell, because the command text contains the search word. That is the likely cause, not low " +
+              "memory, and a [x] bracket does not help if the word appears elsewhere in the command. Save the script to a " +
+              "file first, run it in a separate command, and end child processes from inside the script."
+            : ` Exit code ${code} means the command was killed. Find out what killed it before trying again; do not assume low memory.`;
+    }
+    return {
+        type: "text",
+        text:
+            `\n[LOOP GUARD] ${count} of your recent calls failed in the same way, although the commands differed. ` +
+            "Small variations will not fix this, and an earlier note about the cause or workaround is probably wrong. " +
+            "Stop retrying: find the common cause with one minimal test, or take a different approach." +
+            hint,
+    };
+}
 
 function appendSummaryLimit(messages) {
     const user = [...messages].reverse().find((m) => m?.role === "user");
@@ -243,12 +289,15 @@ export default function compactionOptimizerExtension(pi) {
     const callSignatures = new Map();
     const blockedCallIds = new Set();
     let blocksSinceUserInput = 0;
+    // failure signature (or undefined for a success) of the most recent calls
+    const recentFailures = [];
 
     const resetRepeatGuard = () => {
         repeatStats.clear();
         callSignatures.clear();
         blockedCallIds.clear();
         blocksSinceUserInput = 0;
+        recentFailures.length = 0;
     };
     pi.on("session_start", () => {
         resetRepeatGuard();
@@ -292,23 +341,37 @@ export default function compactionOptimizerExtension(pi) {
         callSignatures.delete(event.toolCallId);
         // A blocked call's synthetic result must not reset the repeat counter.
         if (blockedCallIds.delete(event.toolCallId)) return undefined;
+
+        // 5. Same failure from different commands
+        const failure = event.isError ? failureSignature(event.toolName, event.content) : undefined;
+        recentFailures.push(failure?.key);
+        if (recentFailures.length > FAILURE_WINDOW) recentFailures.shift();
+        const failureCount = failure ? recentFailures.filter((k) => k === failure.key).length : 0;
+        const withNotice = (notice) => {
+            const patch = { content: [...(Array.isArray(event.content) ? event.content : []), notice] };
+            if (event.structuredContent !== undefined) patch.structuredContent = event.structuredContent;
+            return patch;
+        };
+
         const hash = toolResultHash(event.content, event.isError);
         const stats = repeatStats.get(sig);
         if (!stats || stats.lastHash !== hash) {
             repeatStats.set(sig, { lastHash: hash, identicalRuns: 1 });
-            return undefined;
+        } else {
+            stats.identicalRuns++;
         }
-        stats.identicalRuns++;
-        if (stats.identicalRuns < REPEAT_WARN_AT) return undefined;
+        const identicalRuns = repeatStats.get(sig).identicalRuns;
+        if (identicalRuns < REPEAT_WARN_AT) {
+            return failureCount >= FAILURE_WARN_AT
+                ? withNotice(sameFailureWarning(failureCount, failure.code, event.input))
+                : undefined;
+        }
 
-        const warning = {
+        return withNotice({
             type: "text",
             text:
-                `\n[LOOP GUARD] You have now run this exact ${event.toolName} call ${stats.identicalRuns} times ` +
+                `\n[LOOP GUARD] You have now run this exact ${event.toolName} call ${identicalRuns} times ` +
                 "with identical output. Do not run it again; it will be blocked. Change approach or answer the user.",
-        };
-        const patch = { content: [...(Array.isArray(event.content) ? event.content : []), warning] };
-        if (event.structuredContent !== undefined) patch.structuredContent = event.structuredContent;
-        return patch;
+        });
     });
 }

@@ -116,7 +116,7 @@ Optional extras that build on the memory folder:
 
 | Add-on | For | What it does |
 |---|---|---|
-| [pi compaction-optimizer](addons/pi-compaction-optimizer/) | **pi** | Uses finished task logs as compaction checkpoints, limits the summary when pi's own compaction runs, and stops runaway loops of identical tool calls. |
+| [pi compaction-optimizer](addons/pi-compaction-optimizer/) | **pi** | Uses finished task logs as compaction checkpoints, limits the summary when pi's own compaction runs, stops runaway loops of identical tool calls, and warns when different commands keep failing the same way. |
 
 ---
 
